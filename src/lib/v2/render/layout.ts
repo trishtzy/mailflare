@@ -4,6 +4,7 @@ import { V2_VIEWS, listHref, v2ToClassic } from "../paths";
 import type { V2Context, V2Counts, V2Folder, V2ViewKey } from "../types";
 import { brandingHeadOf } from "./branding";
 import { formatCount } from "./format";
+import { V2_META_CSP } from "../security-utils";
 
 export const ASSET_VERSION = "29";
 export const HTMX_VERSION = "2.0.11";
@@ -147,6 +148,7 @@ export function renderPage(
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
+<meta http-equiv="Content-Security-Policy" content="${V2_META_CSP}">
 <meta name="htmx-config" content="${HTMX_CONFIG}">
 <title>${input.title}</title>
 <link rel="icon" href="${brand.favicon}">

@@ -14,6 +14,7 @@ import { getPushConfig, parsePushSubscription } from "@/lib/push/push-utils";
 import { vapidKeyId } from "@/lib/push/vapid-utils";
 import { historyHeaders } from "./handler-utils";
 import { html, type Html } from "./html";
+import { applyV2SecurityHeaders } from "./security-utils";
 import { classicToV2, listHref, parseV2Path, safeReturnPath, v2ToClassic } from "./paths";
 import { UI_PREFERENCE_COOKIE, uiPreferenceForRequest } from "./preference";
 import { withQueryTimer, type QueryTimer } from "./timing";
@@ -44,27 +45,8 @@ const VIEW_KEYS = new Set<V2ViewKey>(["inbox", "starred", "snoozed", "sent", "dr
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const YEAR = 60 * 60 * 24 * 365;
 
-const CSP = [
-	"default-src 'self'",
-	"script-src 'self'",
-	// Email bodies render in srcdoc frames, which inherit this policy; they need
-	// their inline styles and remote images.
-	"style-src 'self' 'unsafe-inline'",
-	"img-src * data: blob:",
-	"font-src * data:",
-	"media-src * data: blob:",
-	"connect-src 'self' ws: wss:",
-	"frame-src 'self'",
-	"object-src 'none'",
-	"base-uri 'self'",
-	"form-action 'self'",
-	"frame-ancestors 'none'",
-].join("; ");
-
 function securityHeaders(headers: Headers): Headers {
-	headers.set("Content-Security-Policy", CSP);
-	headers.set("X-Content-Type-Options", "nosniff");
-	headers.set("Referrer-Policy", "same-origin");
+	applyV2SecurityHeaders(headers);
 	headers.set("Cache-Control", "no-store");
 	headers.set("Vary", "HX-Request, Cookie");
 	return headers;
@@ -446,11 +428,16 @@ async function handlePush(ctx: V2Context, name: string): Promise<Response> {
 export async function handleV2Request(request: Request, env: CloudflareEnv): Promise<Response> {
 	const timer: QueryTimer = { calls: 0, ms: 0 };
 	const start = performance.now();
-	const response = await route(request, withQueryTimer(env, timer));
+	// Nothing may leave /v2 without its security headers, so a failure is answered
+	// here instead of by the framework's error page.
+	const response = await (async () => route(request, withQueryTimer(env, timer)))().catch((error: unknown) => {
+		console.error("v2 request failed", error);
+		return new Response("Something went wrong.", { status: 500, headers: securityHeaders(new Headers({ "Content-Type": "text/plain; charset=utf-8" })) });
+	});
 	// Visible in the browser's network panel: time in the handler, and how much
 	// of it was spent waiting on D1.
 	const total = performance.now() - start;
-	const headers = new Headers(response.headers);
+	const headers = applyV2SecurityHeaders(new Headers(response.headers));
 	headers.set("Server-Timing", `app;dur=${total.toFixed(1)}, db;dur=${timer.ms.toFixed(1)};desc="${timer.calls} D1 calls"`);
 	return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
