@@ -1,5 +1,5 @@
 import type { DatabaseBackupDocument, DatabaseBackupTable, DatabaseRecord } from "./types";
-import { mergeLegacyMessageBodies } from "./utils";
+import { BACKUP_PAGE_FIRST_ROWS, isResultTooLarge, mergeLegacyMessageBodies, nextPageRows } from "./utils";
 
 const BACKUP_TABLES: DatabaseBackupTable[] = ["users", "domains", "mailboxes", "mailbox_access", "contacts", "folders", "api_keys", "messages", "message_attachments", "outbound_jobs", "routing_rules", "webhooks", "webhook_deliveries", "sessions", "audit_logs", "backup_settings", "backups", "app_settings", "license_settings", "email_templates", "calendar_events", "auto_reply_deliveries", "spam_token_stats", "spam_reputation", "spam_feedback", "mailbox_aliases", "password_reset_tokens", "mfa_recovery_codes", "login_challenges", "push_subscriptions"];
 /**
@@ -48,15 +48,54 @@ export async function assertBackupTablesCoverDatabase(db: D1Database): Promise<v
 	);
 }
 
-export async function exportDatabaseRecords(db: D1Database): Promise<Uint8Array> {
+const PAGE_KEY = "__backup_rowid";
+
+/**
+ * Writes the backup document to `write` piece by piece, so neither a table nor
+ * the document is ever held whole: D1 refuses an answer over 50 MB and a Worker
+ * has 128 MB. Each table is read in rowid order, a page at a time, sized from
+ * what the page before weighed. The bytes are the same version 1 document
+ * restoreDatabaseRecords reads.
+ */
+export async function writeDatabaseRecords(db: D1Database, write: (chunk: Uint8Array) => Promise<void>): Promise<void> {
 	await assertBackupTablesCoverDatabase(db);
-	const tables = {} as Record<DatabaseBackupTable, DatabaseRecord[]>;
-	for (const table of BACKUP_TABLES) {
-		const result = await db.prepare(`SELECT * FROM ${table}`).all<DatabaseRecord>();
-		tables[table] = result.results;
+	const encoder = new TextEncoder();
+	const head = { format: "mailflare-database-backup", version: 1, createdAt: new Date().toISOString() };
+	await write(encoder.encode(`${JSON.stringify(head).slice(0, -1)},"tables":{`));
+	for (const [index, table] of BACKUP_TABLES.entries()) {
+		await write(encoder.encode(`${index ? "," : ""}${JSON.stringify(table)}:[`));
+		let after = 0;
+		let limit = BACKUP_PAGE_FIRST_ROWS;
+		let written = false;
+		for (;;) {
+			const rows = await readPage(db, table, after, limit).catch((error) => {
+				if (limit === 1 || !isResultTooLarge(error)) throw error;
+				return null;
+			});
+			if (!rows) {
+				limit = Math.max(1, Math.floor(limit / 2));
+				continue;
+			}
+			if (rows.length === 0) break;
+			after = rows[rows.length - 1][PAGE_KEY] as number;
+			const text = rows.map((row) => { delete row[PAGE_KEY]; return JSON.stringify(row); }).join(",");
+			const chunk = encoder.encode(written ? `,${text}` : text);
+			written = true;
+			await write(chunk);
+			if (rows.length < limit) break;
+			limit = nextPageRows(rows.length, chunk.byteLength);
+		}
+		await write(encoder.encode("]"));
 	}
-	const document: DatabaseBackupDocument = { format: "mailflare-database-backup", version: 1, createdAt: new Date().toISOString(), tables };
-	return new TextEncoder().encode(JSON.stringify(document));
+	await write(encoder.encode("}}"));
+}
+
+async function readPage(db: D1Database, table: DatabaseBackupTable, after: number, limit: number): Promise<DatabaseRecord[]> {
+	const result = await db
+		.prepare(`SELECT rowid AS ${PAGE_KEY}, * FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ?`)
+		.bind(after, limit)
+		.all<DatabaseRecord>();
+	return result.results;
 }
 
 export async function restoreDatabaseRecords(db: D1Database, content: ArrayBuffer): Promise<void> {

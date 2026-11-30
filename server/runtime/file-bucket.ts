@@ -1,12 +1,13 @@
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 
 /**
  * The R2 bucket API over a directory. Objects are files under `root`; the
  * HTTP and custom metadata R2 would keep ride in a `.meta.json` sidecar.
- * Covers what the app uses: get (with a byte range), put, delete, head.
+ * Covers what the app uses: get (with a byte range), put, delete, head, and a
+ * multipart upload whose parts arrive in order (the backup's stream).
  */
 type StoredMeta = {
 	httpMetadata?: { contentType?: string; contentDisposition?: string; cacheControl?: string };
@@ -148,6 +149,51 @@ export class FileBucket {
 		await writeFile(path, buffer);
 		await writeFile(`${path}.meta.json`, JSON.stringify(meta));
 		return new FileObject(key, path, meta);
+	}
+
+	/** Parts are appended to a file beside the object, which takes its place on complete. */
+	async createMultipartUpload(
+		key: string,
+		options?: { httpMetadata?: StoredMeta["httpMetadata"]; customMetadata?: Record<string, string> },
+	) {
+		const path = this.pathFor(key);
+		const uploadId = `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+		const partial = `${path}.upload-${uploadId}`;
+		await mkdir(dirname(path), { recursive: true });
+		await writeFile(partial, Buffer.alloc(0));
+		let size = 0;
+		let lastPart = 0;
+		return {
+			key,
+			uploadId,
+			uploadPart: async (partNumber: number, value: ArrayBuffer | ArrayBufferView | string) => {
+				if (partNumber !== lastPart + 1) throw new Error("FileBucket takes the parts of an upload in order");
+				const buffer =
+					typeof value === "string" ? Buffer.from(value)
+					: value instanceof ArrayBuffer ? Buffer.from(value)
+					: Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+				await appendFile(partial, buffer);
+				lastPart = partNumber;
+				size += buffer.byteLength;
+				return { partNumber, etag: `${partNumber}-${buffer.byteLength.toString(16)}` };
+			},
+			abort: async () => {
+				await rm(partial, { force: true });
+			},
+			complete: async (parts: { partNumber: number; etag: string }[]) => {
+				if (parts.length !== lastPart) throw new Error("The upload is missing parts");
+				const meta: StoredMeta = {
+					httpMetadata: options?.httpMetadata,
+					customMetadata: options?.customMetadata,
+					size,
+					uploaded: new Date().toISOString(),
+					etag: `${Date.now().toString(16)}-${size.toString(16)}`,
+				};
+				await rename(partial, path);
+				await writeFile(`${path}.meta.json`, JSON.stringify(meta));
+				return new FileObject(key, path, meta);
+			},
+		};
 	}
 
 	async delete(keys: string | string[]) {

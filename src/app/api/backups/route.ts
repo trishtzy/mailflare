@@ -5,6 +5,7 @@ import { getBackupConfigurationStatus } from "@/lib/backups/export";
 import { runDatabaseBackup } from "@/lib/backups/runner";
 import {
 	createBackupRecord,
+	failStaleBackups,
 	getBackupSettings,
 	listBackups,
 	updateBackupSettings,
@@ -22,6 +23,7 @@ async function requireAdmin(request: Request) {
 export async function GET(request: Request) {
 	try {
 		const { env } = await requireAdmin(request);
+		await failStaleBackups(env, new Date());
 		const [settings, backupList] = await Promise.all([
 			getBackupSettings(env),
 			listBackups(env),
