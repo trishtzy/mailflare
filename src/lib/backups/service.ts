@@ -1,9 +1,9 @@
-import { and, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { backups, backupSettings } from "@/db/schema";
 import { newId } from "@/lib/ids";
 import type { BackupScheduleType } from "./types";
-import { BACKUP_SETTINGS_ID, getUtcDayBounds, isBackupDue } from "./utils";
+import { BACKUP_SETTINGS_ID, BACKUP_STALE_AFTER_MS, getUtcDayBounds, isBackupDue } from "./utils";
 
 export async function getBackupSettings(env: CloudflareEnv) {
 	const db = getDb(env);
@@ -17,6 +17,24 @@ export async function getBackupSettings(env: CloudflareEnv) {
 
 export async function listBackups(env: CloudflareEnv) {
 	return getDb(env).select().from(backups).orderBy(desc(backups.createdAt)).limit(100);
+}
+
+/**
+ * A Worker stopped mid-backup (out of memory or time) never reaches the code
+ * that records the failure, so its row would say "running" for ever, and such a
+ * row can be neither deleted nor expired. This marks those rows failed.
+ */
+export async function failStaleBackups(env: CloudflareEnv, now: Date): Promise<void> {
+	const cutoff = now.getTime() - BACKUP_STALE_AFTER_MS;
+	await getDb(env)
+		.update(backups)
+		.set({ status: "failed", error: "The backup was stopped before it finished", completedAt: now })
+		.where(
+			and(
+				inArray(backups.status, ["queued", "running"]),
+				sql`coalesce(${backups.startedAt}, ${backups.createdAt}) < ${Math.floor(cutoff / 1000)}`,
+			),
+		);
 }
 
 export async function createBackupRecord(
