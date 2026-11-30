@@ -263,7 +263,7 @@ const DEVICE_STATE_COMMANDS = [
 	["Chrome processes", "pidof com.android.chrome || echo 'no com.android.chrome process'"],
 	["How Chrome last exited", "dumpsys activity exit-info com.android.chrome | head -80"],
 	["Memory", "head -6 /proc/meminfo"],
-	["Recent process deaths, kills and ANRs", "logcat -d -b main,system,events -v threadtime -t 4000 | grep -E 'am_proc_died|am_kill|am_anr|am_low_memory|am_crash|lowmemorykiller|lmkd|has died|ANR in|Killing [0-9]+:|WIN DEATH|chromium.*(FATAL|ERROR)' | tail -80"],
+	["Recent process deaths, kills and ANRs", "logcat -d -b system,events -v threadtime -t 20000 | grep -E 'am_proc_died|am_kill|am_anr|am_low_memory|am_crash|lowmemorykiller|lmkd|has died|ANR in|Killing [0-9]+:|WIN DEATH|installPackageLI|Force stopping|START u0.*chrome' | tail -120"],
 ];
 
 async function capture(id, step, into) {
