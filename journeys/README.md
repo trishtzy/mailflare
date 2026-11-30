@@ -99,7 +99,7 @@ node journeys/run/index.mjs              # all journeys; or name some: node jour
 node journeys/run/index.mjs --shard 2/3  # one CI shard
 ```
 
-It writes `journey-results/summary.md` (✅/❌ per action, in the shape of the table below), `journey-results/junit.xml`, and a screenshot of the screen for each failure, and exits non-zero if any journey fails. A journey without a script fails the run too, unless `--allow-unscripted` is given (CI passes it only on draft pull requests). Journeys whose failure is an open issue name it (`knownIssue` in the script); the label is shown next to the failure and never turns it into a pass.
+It writes `journey-results/summary.md` (✅/❌ per action, in the shape of the table below), `journey-results/junit.xml`, and, for each failure, a screenshot of the screen, Android's crash log if it has anything, and a `-device.txt` file (the window in front, whether Chrome is still running and how it last exited, free memory, recent process deaths in the system log), and exits non-zero if any journey fails. A journey without a script fails the run too, unless `--allow-unscripted` is given (CI passes it only on draft pull requests). Journeys whose failure is an open issue name it (`knownIssue` in the script); the label is shown next to the failure and never turns it into a pass.
 
 How the scripts work:
 

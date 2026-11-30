@@ -108,6 +108,7 @@ export function markdownSummary(results, meta = {}) {
 			if (s.error) lines.push(`   - ${oneLine(s.error)}`);
 			if (s.screenshot) lines.push(`   - Screenshot: \`${s.screenshot}\``);
 			if (s.crashLog) lines.push(`   - Android crash log: \`${s.crashLog}\``);
+			if (s.deviceLog) lines.push(`   - Device state: \`${s.deviceLog}\``);
 		});
 	}
 	return `${lines.join("\n")}\n`;
