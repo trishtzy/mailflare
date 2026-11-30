@@ -13,6 +13,13 @@ const csp = [
 	"upgrade-insecure-requests",
 ].join("; ");
 
+/**
+ * Every path except /v2 and what is under it. The v2 handler sets its own,
+ * stricter headers (applyV2SecurityHeaders); a rule here that also matched
+ * would replace them on the way out.
+ */
+export const GLOBAL_HEADERS_SOURCE = "/((?!v2(?:/|$)).*)";
+
 export function getSecurityHeaders() {
 	return [
 		{ key: "Content-Security-Policy", value: csp },

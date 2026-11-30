@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { getSecurityHeaders } from "./src/lib/security/headers";
+import { GLOBAL_HEADERS_SOURCE, getSecurityHeaders } from "./src/lib/security/headers";
 
 const nextConfig: NextConfig = {
 	turbopack: {
@@ -17,7 +17,7 @@ const nextConfig: NextConfig = {
 	async headers() {
 		return [
 			{
-				source: "/(.*)",
+				source: GLOBAL_HEADERS_SOURCE,
 				headers: getSecurityHeaders(),
 			},
 			// Mirrors public/_headers for the self-hosted runtime, which serves
