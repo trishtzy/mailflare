@@ -68,3 +68,33 @@ test("the v2 policy allows scripts and frames from this origin only", () => {
 	// A <meta> policy cannot carry frame-ancestors; everything else must match the header.
 	assert.equal(lib.V2_META_CSP, lib.V2_CSP.replace("; frame-ancestors 'none'", ""));
 });
+
+test("a /v2 request that throws is still answered with the v2 headers", async () => {
+	await build({
+		entryPoints: [join(root, "src/lib/v2/handler.ts")],
+		outfile: join(outDir, "handler.mjs"),
+		bundle: true,
+		// Some dependencies are CommonJS and expect these.
+		banner: { js: 'import { createRequire as __cr } from "node:module"; import { fileURLToPath as __fu } from "node:url"; import { dirname as __dn } from "node:path"; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);' },
+		platform: "node",
+		format: "esm",
+		target: "node22",
+		tsconfig: join(root, "tsconfig.json"),
+		logLevel: "silent",
+	});
+	const { handleV2Request } = await import(pathToFileURL(join(outDir, "handler.mjs")).href);
+	// Every binding fails, as when D1 is unreachable.
+	const env = new Proxy({}, { get() { throw new Error("binding unavailable"); } });
+	const error = console.error;
+	console.error = () => {};
+	let response;
+	try {
+		response = await handleV2Request(new Request("https://mail.test/v2/inbox", { headers: { Cookie: "ep_session=abc" } }), env);
+	} finally {
+		console.error = error;
+	}
+	assert.equal(response.status, 500);
+	assert.equal(response.headers.get("Content-Security-Policy"), lib.V2_CSP);
+	assert.equal(response.headers.get("X-Frame-Options"), "DENY");
+	assert.equal(response.headers.get("Cache-Control"), "no-store");
+});

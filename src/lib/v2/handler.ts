@@ -430,7 +430,7 @@ export async function handleV2Request(request: Request, env: CloudflareEnv): Pro
 	const start = performance.now();
 	// Nothing may leave /v2 without its security headers, so a failure is answered
 	// here instead of by the framework's error page.
-	const response = await route(request, withQueryTimer(env, timer)).catch((error: unknown) => {
+	const response = await (async () => route(request, withQueryTimer(env, timer)))().catch((error: unknown) => {
 		console.error("v2 request failed", error);
 		return new Response("Something went wrong.", { status: 500, headers: securityHeaders(new Headers({ "Content-Type": "text/plain; charset=utf-8" })) });
 	});
