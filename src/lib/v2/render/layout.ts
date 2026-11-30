@@ -6,7 +6,7 @@ import { brandingHeadOf } from "./branding";
 import { formatCount } from "./format";
 import { V2_META_CSP } from "../security-utils";
 
-export const ASSET_VERSION = "29";
+export const ASSET_VERSION = "30";
 export const HTMX_VERSION = "2.0.11";
 
 /** The service worker's URL carries the asset versions it precaches (public/sw.js). */

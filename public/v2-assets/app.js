@@ -659,6 +659,17 @@
 		return now.loading > 0 || sentFrom.href !== now.href || sentFrom.navigations !== now.navigations;
 	}
 
+	/**
+	 * What to do with the recipient suggestions on screen when a new answer arrives: "hide" when there
+	 * is nothing to offer, "keep" when the answer lists what is already shown, otherwise "replace".
+	 * Each keystroke asks again, and a later answer usually repeats the earlier one; rebuilding the
+	 * same buttons then took the one under a finger away, and the tap missed.
+	 */
+	function suggestionStep(shown, next) {
+		if (!next.length) return "hide";
+		return shown.length === next.length && shown.every((value, index) => value === next[index]) ? "keep" : "replace";
+	}
+
 	/* pure:end */
 
 	const coarsePointer = window.matchMedia("(pointer: coarse)");
@@ -1140,8 +1151,11 @@
 		input.recipientSuggest = (datalist) => {
 			const typed = input.value.trim();
 			const options = Array.from(datalist.options).map((option) => option.value).filter((value) => value && !addresses.includes(value));
-			if (typed.length < 2 || !options.length) return hideSuggestions();
-			suggest.replaceChildren(...options.slice(0, 8).map((value) => {
+			const next = typed.length < 2 ? [] : options.slice(0, 8);
+			const step = suggestionStep(suggest.hidden ? [] : $$(".rcpt-option", suggest).map((option) => option.dataset.value), next);
+			if (step === "hide") return hideSuggestions();
+			if (step === "keep") return;
+			suggest.replaceChildren(...next.map((value) => {
 				const { name, email } = parseRecipient(value);
 				const item = document.createElement("li");
 				item.setAttribute("role", "option");
@@ -1366,13 +1380,18 @@
 		exec("fontSize", String(Math.max(1, Math.min(7, current + delta))));
 	}
 
+	/** Counts contact lookups, so an answer that arrives after a newer question was asked is dropped. */
+	let contactLookups = 0;
+
 	async function suggestContacts(input) {
 		const tokens = input.value.split(",");
 		const last = tokens.pop().trim();
 		if (last.length < 2) return;
+		const lookup = ++contactLookups;
 		try {
 			const response = await fetch(`/v2/contacts?q=${encodeURIComponent(last)}`);
 			const { contacts = [] } = await response.json();
+			if (lookup !== contactLookups) return;
 			const list = $("#v2-contacts");
 			if (!list) return;
 			list.innerHTML = "";
