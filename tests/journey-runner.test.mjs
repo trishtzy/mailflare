@@ -110,6 +110,11 @@ test("a failed action names its Android crash log when there is one", () => {
 	assert.match(markdownSummary([failed]), /- Screenshot: `screens\/20-a-1\.png`\n {3}- Android crash log: `screens\/20-a-1-crash\.txt`/);
 });
 
+test("a failed action names the device state saved with it", () => {
+	const failed = { id: "23-a", name: "A", error: "x", steps: [{ label: "Do it", status: "failed", error: "x", screenshot: "screens/23-a-5.png", deviceLog: "screens/23-a-5-device.txt" }], durationMs: 1000 };
+	assert.match(markdownSummary([failed]), /- Screenshot: `screens\/23-a-5\.png`\n {3}- Device state: `screens\/23-a-5-device\.txt`/);
+});
+
 test("a DevTools call that never answers fails after its deadline and drops the connection", async () => {
 	const { Device } = await import("../journeys/run/harness.mjs");
 	const device = new Device({});

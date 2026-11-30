@@ -257,6 +257,15 @@ async function runJourney(journey) {
 	return result;
 }
 
+/** Read-only device commands whose output is saved beside a failed step's screenshot. */
+const DEVICE_STATE_COMMANDS = [
+	["Window in front", "dumpsys window 2>/dev/null | grep -m1 mCurrentFocus"],
+	["Chrome processes", "pidof com.android.chrome || echo 'no com.android.chrome process'"],
+	["How Chrome last exited", "dumpsys activity exit-info com.android.chrome | head -80"],
+	["Memory", "head -6 /proc/meminfo"],
+	["Recent process deaths, kills and ANRs", "logcat -d -b main,system,events -v threadtime -t 4000 | grep -E 'am_proc_died|am_kill|am_anr|am_low_memory|am_crash|lowmemorykiller|lmkd|has died|ANR in|Killing [0-9]+:|WIN DEATH|chromium.*(FATAL|ERROR)' | tail -80"],
+];
+
 async function capture(id, step, into) {
 	const file = `screens/${id}-${step}.png`;
 	try {
@@ -274,6 +283,20 @@ async function capture(id, step, into) {
 		}
 	} catch {
 		/* no crash log to add */
+	}
+	// Why Chrome is not there any more, when it is not: the crash log above has nothing for a process the
+	// system killed (low memory, not responding), so keep Android's own record of how Chrome last exited,
+	// what is in front, the memory left and the recent system log lines about processes dying.
+	try {
+		const sections = [];
+		for (const [title, command] of DEVICE_STATE_COMMANDS) {
+			const output = await device.shell(`${command} 2>&1`).catch((error) => `(failed: ${error.message})`);
+			sections.push(`## ${title}\n$ ${command}\n${String(output).trim() || "(nothing)"}`);
+		}
+		writeFileSync(join(out, `screens/${id}-${step}-device.txt`), `${sections.join("\n\n")}\n`);
+		into.deviceLog = `screens/${id}-${step}-device.txt`;
+	} catch (error) {
+		log(`  (device state not saved: ${error.message})`);
 	}
 }
 
