@@ -309,18 +309,21 @@
 	}
 
 
-	// The toolbar and its menus submit the list form; send those through actOnList too.
+	// The toolbars and their menus submit the list or thread form from buttons
+	// outside it (form="..."). htmx only notices clicks inside a form, so it would
+	// post without the button's value; send them through actOnList/actOnThread.
 	document.addEventListener("submit", (event) => {
 		const form = event.target;
-		if (!(form instanceof HTMLFormElement) || form.id !== "list-form") return;
+		if (!(form instanceof HTMLFormElement) || (form.id !== "list-form" && form.id !== "thread-form")) return;
 		const submitter = event.submitter;
 		if (!submitter?.name) return;
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		const values = { [submitter.name]: submitter.value };
-		if (submitter.name === "snooze") values.snoozeAt = form.querySelector("[name=snoozeAt]")?.value ?? $("[name=snoozeAt][form=list-form]")?.value ?? "";
+		if (submitter.name === "snooze") values.snoozeAt = form.querySelector("[name=snoozeAt]")?.value ?? $(`[name=snoozeAt][form=${form.id}]`)?.value ?? "";
 		closeMenus();
-		actOnList(values);
+		if (form.id === "list-form") actOnList(values);
+		else actOnThread(values);
 	}, true);
 
 	function actOnThread(values) {
@@ -445,26 +448,45 @@
 		}
 	}
 
+	// Outlook desktop starts the quoted history with a top-bordered "From: / Sent: / To:" block that has no class or id.
+	const OUTLOOK_HEADER = /^\s*(?:From|Von|De|Da|Van|Från|Fra|Od|От)\s*:/i;
+
+	function findOutlookHeader(doc) {
+		for (const element of doc.querySelectorAll("div[style*='border-top']")) {
+			if (!/border-top:\s*solid/i.test(element.getAttribute("style") ?? "")) continue;
+			if (!OUTLOOK_HEADER.test(element.textContent ?? "")) continue;
+			// Outlook wraps the bordered block in a bare <div>; start there so none of it stays visible.
+			const parent = element.parentElement;
+			return parent && parent !== doc.body && parent.children.length === 1 ? parent : element;
+		}
+		return null;
+	}
+
+	/** An element and everything after it in the document, as whole elements. */
+	function restOfDocument(element, body) {
+		const elements = [element];
+		for (let node = element; node && node !== body; node = node.parentElement) {
+			for (let sibling = node.nextElementSibling; sibling; sibling = sibling.nextElementSibling) elements.push(sibling);
+		}
+		return elements;
+	}
+
 	function foldQuote(frame) {
 		const doc = frame.contentDocument;
 		if (!doc?.body || frame.dataset.folded) return;
 		frame.dataset.folded = "1";
-		const quote = QUOTE_SELECTORS.map((selector) => doc.querySelector(selector)).find(Boolean);
+		// The earliest marker wins: an Outlook reply can quote a Gmail one, whose marker sits deep inside the history.
+		const quote = [...QUOTE_SELECTORS.map((selector) => doc.querySelector(selector)), findOutlookHeader(doc)]
+			.filter(Boolean)
+			.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))[0];
 		if (!quote) return;
 		// Only fold when there is something above the quote to read.
 		const before = doc.body.innerText.split(quote.innerText)[0]?.trim() ?? "";
 		if (!before) return;
-		let node = quote;
-		if (quote.matches("#divRplyFwdMsg, #appendonsend")) {
-			const hidden = [];
-			while (node) {
-				hidden.push(node);
-				node = node.nextElementSibling;
-			}
-			hidden.forEach((element) => element.classList.add("mf-quote-hidden"));
-		} else {
-			quote.classList.add("mf-quote-hidden");
-		}
+		// Outlook's markers open the history rather than wrap it, so everything after them goes too.
+		const outlook = quote.matches("#divRplyFwdMsg, #appendonsend") || !quote.matches(QUOTE_SELECTORS.join(","));
+		const hidden = outlook ? restOfDocument(quote, doc.body) : [quote];
+		hidden.forEach((element) => element.classList.add("mf-quote-hidden"));
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "quote-toggle";
@@ -487,7 +509,8 @@
 		if (frame.dataset.ready) return;
 		frame.dataset.ready = "1";
 		const ready = () => {
-			foldQuote(frame);
+			// The composer's quote preview is nothing but the quote.
+			if (!frame.hasAttribute("data-no-fold")) foldQuote(frame);
 			sizeFrame(frame);
 			try {
 				const doc = frame.contentDocument;
@@ -516,6 +539,10 @@
 		poll();
 	}
 	window.addEventListener("resize", () => $$("iframe.mail-frame").forEach(sizeFrame));
+	// A frame in a closed <details> has no height to measure until it opens.
+	document.addEventListener("toggle", (event) => {
+		if (event.target instanceof HTMLDetailsElement && event.target.open) $$("iframe.mail-frame", event.target).forEach(sizeFrame);
+	}, true);
 
 	/* ---------- touch: sheets, swipe, pull to refresh, recipients, split pane ---------- */
 
@@ -528,8 +555,12 @@
 		return Math.abs(dx) >= width * 0.35 ? action : null;
 	}
 
-	/** Split typed recipients into finished entries and the part still being typed. */
-	function splitRecipients(text) {
+	/**
+	 * Split typed recipients into finished entries and the part still being typed. With
+	 * spaces, whitespace also finishes an entry that is already a complete address, so
+	 * "bob@x.io " becomes a chip while "Maya Chen" keeps typing towards "<maya@...>".
+	 */
+	function splitRecipients(text, { spaces = false } = {}) {
 		const done = [];
 		let current = "";
 		let quoted = false;
@@ -538,7 +569,8 @@
 			if (char === "\"") quoted = !quoted;
 			else if (char === "<" && !quoted) angle = true;
 			else if (char === ">" && !quoted) angle = false;
-			if ((char === "," || char === ";") && !quoted && !angle) {
+			const separator = char === "," || char === ";" || (spaces && /\s/.test(char) && isCompleteAddress(current));
+			if (separator && !quoted && !angle) {
 				if (current.trim()) done.push(current.trim());
 				current = "";
 				continue;
@@ -546,6 +578,11 @@
 			current += char;
 		}
 		return { done, rest: current.replace(/^\s+/, "") };
+	}
+
+	/** Whether one recipient entry holds a usable address; recipientProblem refuses the rest. */
+	function isValidRecipient(entry) {
+		return /^[^\s@<>",;]+@[^\s@<>",;]+$/.test(parseRecipient(entry).email);
 	}
 
 	/** A finished address: a bare email, or a display name with an address in angle brackets. */
@@ -569,7 +606,7 @@
 	function recipientProblem(fields) {
 		for (const [field, value] of fields) {
 			const entries = splitRecipients(`${value ?? ""},`).done;
-			const bad = entries.find((entry) => !/^[^\s@<>",;]+@[^\s@<>",;]+$/.test(parseRecipient(entry).email));
+			const bad = entries.find((entry) => !isValidRecipient(entry));
 			if (bad) return { field, message: `"${bad}" isn't an email address.` };
 			if (field === "to" && !entries.length) return { field, message: "Add at least one recipient." };
 		}
@@ -664,9 +701,10 @@
 	let sheetBackPending = false;
 	let htmxRequests = 0;
 
-	const sheetOpen = () => narrowScreen.matches && (body.classList.contains("nav-open") || !!$("#main details.menu[open], #main .msg-details:not([hidden])"));
+	const sheetOpen = () => narrowScreen.matches && (body.classList.contains("nav-open") || !!$("#main details.menu[open], #main .msg-details:not([hidden]), dialog[data-viewer-dialog][open]"));
 
 	function closeSheets() {
+		$("dialog[data-viewer-dialog][open]")?.close();
 		closeNav();
 		closeMenus();
 		$$("#main .msg-details:not([hidden])").forEach((panel) => (panel.hidden = true));
@@ -997,15 +1035,16 @@
 		}
 	}
 
-	/* Recipient chips on touch screens: finished addresses become chips, and contact
-	   suggestions open as a tappable list under the field instead of a datalist that
-	   on-screen keyboards hide. A hidden input keeps the field's name, so drafts,
-	   sending and validation read the same comma-separated value as before. */
+	/* Recipient chips: a comma, semicolon, Enter or a space after a complete address turns
+	   it into a chip (red when it is not an address), and contact suggestions open as a
+	   list under the field instead of a datalist that on-screen keyboards hide; arrow keys
+	   move through it. A hidden input keeps the field's name, so drafts, sending and
+	   validation read the same comma-separated value as before. */
 
 	let contactObserver = null;
 
 	function setupRecipientChips(root) {
-		if (!coarsePointer.matches || !(root instanceof Element || root instanceof Document)) return;
+		if (!(root instanceof Element || root instanceof Document)) return;
 		$$("[data-composer] input[data-recipients]", root).forEach(enhanceRecipients);
 		const datalist = $("#v2-contacts");
 		if (datalist && !contactObserver) {
@@ -1036,6 +1075,12 @@
 		input.after(hidden);
 		// What to focus when the field needs attention (Send with no recipient).
 		hidden.recipientInput = input;
+		// A draft restored from this device replaces the chips.
+		hidden.recipientSet = (value) => {
+			addresses.splice(0, addresses.length, ...splitRecipients(`${value},`).done);
+			input.value = "";
+			render();
+		};
 		field?.append(suggest);
 		const removeGlyph = $("[data-cmp-close] svg", form);
 		const addresses = splitRecipients(`${input.value},`).done;
@@ -1048,7 +1093,7 @@
 			chips.replaceChildren(...addresses.map((address, index) => {
 				const { name, email } = parseRecipient(address);
 				const chip = document.createElement("span");
-				chip.className = "rcpt-chip";
+				chip.className = isValidRecipient(address) ? "rcpt-chip" : "rcpt-chip is-invalid";
 				chip.title = email;
 				const label = document.createElement("span");
 				label.textContent = name || email;
@@ -1073,9 +1118,18 @@
 			render();
 			input.dispatchEvent(new Event("input", { bubbles: true }));
 		};
+		let active = -1;
+		const options = () => $$(".rcpt-option", suggest);
+		const highlight = (index) => {
+			const items = options();
+			active = items.length ? (index + items.length) % items.length : -1;
+			items.forEach((item, at) => item.setAttribute("aria-selected", String(at === active)));
+			items[active]?.scrollIntoView({ block: "nearest" });
+		};
 		const hideSuggestions = () => {
 			suggest.hidden = true;
 			suggest.replaceChildren();
+			active = -1;
 		};
 		const take = (text) => {
 			addresses.push(text.trim());
@@ -1094,6 +1148,8 @@
 				const button = document.createElement("button");
 				button.type = "button";
 				button.className = "rcpt-option";
+				button.dataset.value = value;
+				button.tabIndex = -1;
 				const title = document.createElement("span");
 				title.textContent = name || email;
 				button.append(title);
@@ -1112,11 +1168,12 @@
 				return item;
 			}));
 			suggest.hidden = false;
+			active = -1;
 		};
 
 		input.addEventListener("input", (event) => {
 			if (!event.isTrusted) return sync();
-			const { done, rest } = splitRecipients(input.value);
+			const { done, rest } = splitRecipients(input.value, { spaces: true });
 			if (done.length) {
 				addresses.push(...done);
 				input.value = rest;
@@ -1127,10 +1184,23 @@
 			if (input.value.trim().length < 2) hideSuggestions();
 		});
 		input.addEventListener("keydown", (event) => {
-			if (event.key === "Enter") {
+			const suggesting = !suggest.hidden && options().length > 0;
+			if (suggesting && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+				event.preventDefault();
+				highlight(active + (event.key === "ArrowDown" ? 1 : -1));
+			} else if (suggesting && event.key === "Escape") {
+				// Close the list without letting Escape close the composer.
+				event.preventDefault();
+				event.stopPropagation();
+				hideSuggestions();
+			} else if (event.key === "Tab" && !event.shiftKey && input.value.trim()) {
+				event.preventDefault();
+				take(suggesting && active >= 0 ? options()[active].dataset.value : input.value);
+			} else if (event.key === "Enter") {
 				// Enter would submit the form, which sends the message.
 				event.preventDefault();
-				if (input.value.trim()) take(input.value);
+				if (suggesting && active >= 0) take(options()[active].dataset.value);
+				else if (input.value.trim()) take(input.value);
 				else $("[data-cmp-subject]", form)?.focus();
 			} else if (event.key === "Backspace" && !input.value && addresses.length) {
 				event.preventDefault();
@@ -1244,6 +1314,8 @@
 
 	/** The reply buttons a reply composer took the place of, kept for when closing it cannot reload the conversation. */
 	let replyButtons = null;
+	/** Set when Reply swaps in a composer: the button that had focus is gone, so the composer takes it. */
+	let focusNextReply = false;
 	document.addEventListener("htmx:beforeSwap", (event) => {
 		const slot = event.detail.target;
 		if (slot?.id !== "reply-slot" || slot.querySelector("[data-composer]")) return;
@@ -1251,6 +1323,7 @@
 		const copy = slot.cloneNode(true);
 		for (const el of [copy, ...copy.querySelectorAll("[class*='htmx-']")]) el.classList.remove(...[...el.classList].filter((name) => name.startsWith("htmx-")));
 		replyButtons = { path: location.pathname, html: copy.outerHTML };
+		focusNextReply = true;
 	});
 	function restoreReplySlot(form) {
 		const slot = form.closest("#reply-slot");
@@ -1314,10 +1387,35 @@
 		}
 	}
 
+	/**
+	 * Put the cursor where the person starts typing: the first empty recipient
+	 * field (a forward has none yet), otherwise the top of the message, above
+	 * the signature and quote.
+	 */
+	function focusComposer(form) {
+		const to = form.elements.to;
+		if (to && !to.value.trim()) return (to.recipientInput ?? to).focus();
+		const editor = $("[data-editor]", form);
+		if (!editor) return;
+		editor.focus();
+		const range = document.createRange();
+		range.setStart(editor, 0);
+		range.collapse(true);
+		const selection = getSelection();
+		selection?.removeAllRanges();
+		selection?.addRange(range);
+		editor.scrollIntoView({ block: "nearest" });
+	}
+
 	function setupComposer(form) {
 		if (form.dataset.ready) return;
 		form.dataset.ready = "1";
 		restoreDraftFromDevice(form);
+		if (focusNextReply && form.closest("#reply-slot")) {
+			focusNextReply = false;
+			// After htmx's own focus handling, which would put it back on the page.
+			requestAnimationFrame(() => focusComposer(form));
+		}
 		let timer = 0;
 		const schedule = () => {
 			clearTimeout(timer);
@@ -1336,7 +1434,7 @@
 				custom.hidden = !isCustom;
 				if (isCustom) custom.focus();
 			}
-			if (target.matches("[data-cmp-attach]")) showPendingFiles(form, target);
+			if (target.matches("[data-cmp-attach]")) addPendingFiles(form, target, [...target.files]);
 			if (!target.matches("[data-cmp-attach]")) schedule();
 		});
 		form.addEventListener("click", (event) => {
@@ -1358,6 +1456,25 @@
 			if (target.closest("[data-cmp-discard]")) discard(form);
 			const remove = target.closest("[data-remove-attachment]");
 			if (remove) removeStoredAttachment(form, remove);
+			const removePending = target.closest("[data-remove-pending]");
+			if (removePending) removePendingFile(form, Number(removePending.dataset.removePending));
+		});
+		// Files dropped anywhere on the composer join its attachments; the editor would otherwise inline them.
+		form.addEventListener("dragover", (event) => {
+			if (!carriesFiles(event)) return;
+			event.preventDefault();
+			event.dataTransfer.dropEffect = "copy";
+			form.classList.add("is-dropping");
+		});
+		form.addEventListener("dragleave", (event) => {
+			if (!form.contains(event.relatedTarget)) form.classList.remove("is-dropping");
+		});
+		form.addEventListener("drop", (event) => {
+			form.classList.remove("is-dropping");
+			if (!carriesFiles(event)) return;
+			event.preventDefault();
+			const input = $("[data-cmp-attach]", form);
+			if (input && event.dataTransfer.files.length) addPendingFiles(form, input, [...event.dataTransfer.files]);
 		});
 		form.addEventListener("submit", (event) => {
 			const editor = $("[data-editor]", form);
@@ -1387,10 +1504,49 @@
 		});
 	}
 
+	/** Point the file input at these files; it is what drafts, sends and the outbox read. */
+	function setPendingFiles(form, input, files) {
+		const transfer = new DataTransfer();
+		files.forEach((file) => transfer.items.add(file));
+		input.files = transfer.files;
+		form.mfPendingFiles = [...transfer.files];
+		showPendingFiles(form, input);
+	}
+
+	// A file input holds only its latest pick, so earlier picks and drops are carried into it.
+	function addPendingFiles(form, input, added) {
+		const files = [...(form.mfPendingFiles ?? [])];
+		const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+		for (const file of added) if (!files.some((kept) => same(kept, file))) files.push(file);
+		setPendingFiles(form, input, files);
+	}
+
+	function carriesFiles(event) {
+		return [...(event.dataTransfer?.types ?? [])].includes("Files");
+	}
+
+	// A file dropped just outside a composer would replace the page with the file.
+	document.addEventListener("dragover", (event) => {
+		if (carriesFiles(event) && $("[data-composer]") && !event.defaultPrevented) {
+			event.preventDefault();
+			event.dataTransfer.dropEffect = "none";
+		}
+	});
+	document.addEventListener("drop", (event) => {
+		if (carriesFiles(event) && $("[data-composer]") && !event.defaultPrevented) event.preventDefault();
+	});
+
+	function removePendingFile(form, index) {
+		const input = $("[data-cmp-attach]", form);
+		if (!input) return;
+		setPendingFiles(form, input, [...input.files].filter((_, position) => position !== index));
+	}
+
 	function showPendingFiles(form, input) {
 		const box = $("[data-cmp-files]", form);
+		const removeIcon = $("[data-cmp-x-icon]", form)?.content;
 		$$("[data-pending-file]", box).forEach((chip) => chip.remove());
-		for (const file of input.files) {
+		[...input.files].forEach((file, index) => {
 			const chip = document.createElement("span");
 			chip.className = "file-chip";
 			chip.dataset.pendingFile = "1";
@@ -1398,9 +1554,16 @@
 			name.textContent = file.name;
 			const size = document.createElement("small");
 			size.textContent = file.size < 1048576 ? `${Math.ceil(file.size / 1024)} KB` : `${(file.size / 1048576).toFixed(1)} MB`;
-			chip.append(name, size);
+			const remove = document.createElement("button");
+			remove.type = "button";
+			remove.className = "icon-button";
+			remove.dataset.removePending = String(index);
+			remove.setAttribute("aria-label", `Remove ${file.name}`);
+			if (removeIcon) remove.append(removeIcon.cloneNode(true));
+			else remove.textContent = "×";
+			chip.append(name, size, remove);
 			box.append(chip);
-		}
+		});
 	}
 
 	async function removeStoredAttachment(form, button) {
@@ -1463,6 +1626,24 @@
 		closeComposer(form, { save: false });
 	}
 
+	/** Set when Escape takes the person out of a composer on purpose; shortcuts work again until they go back in. */
+	let leftComposer = false;
+	document.addEventListener("focusin", (event) => {
+		if (event.target instanceof Element && event.target.closest("[data-composer]")) leftComposer = false;
+	});
+
+	/**
+	 * The composer a stray keystroke belongs to: a reply still loading, or one
+	 * open on the page or in the dock that the person has not left with Escape.
+	 * Focus can drop out of a composer (a click on its padding, a swap), and the
+	 * next letter typed would otherwise archive or delete the conversation.
+	 */
+	function composerHoldingKeys() {
+		if ($("#reply-slot .htmx-request, #reply-slot.htmx-request")) return "loading";
+		if (leftComposer) return null;
+		return $("#main [data-composer]:not([data-closed])") ?? $("#compose-dock [data-composer]:not(.is-minimized):not([data-closed])");
+	}
+
 	function activeComposer() {
 		return document.activeElement?.closest?.("[data-composer]") ?? null;
 	}
@@ -1474,6 +1655,7 @@
 			event.preventDefault();
 			if (form.dataset.mode === "dock") form.classList.add("is-minimized");
 			document.activeElement?.blur();
+			leftComposer = true;
 			return true;
 		}
 		if (!mod) return false;
@@ -1485,8 +1667,13 @@
 			return true;
 		};
 		if (event.key === "Enter") return run(() => form.requestSubmit($("[data-cmp-send]", form)));
-		if (shift && code === "KeyC") return run(() => $('[data-cmp-show="cc"]', form)?.click() ?? $('[name="cc"]', form)?.focus());
-		if (shift && code === "KeyB") return run(() => $('[data-cmp-show="bcc"]', form)?.click() ?? $('[name="bcc"]', form)?.focus());
+		// A chip field's name is on a hidden input; focus the one being typed in.
+		const focusField = (name) => {
+			const field = $(`[name="${name}"]`, form);
+			(field?.recipientInput ?? field)?.focus();
+		};
+		if (shift && code === "KeyC") return run(() => $('[data-cmp-show="cc"]', form)?.click() ?? focusField("cc"));
+		if (shift && code === "KeyB") return run(() => $('[data-cmp-show="bcc"]', form)?.click() ?? focusField("bcc"));
 		if (shift && code === "KeyF") return run(() => $("[data-cmp-from]", form)?.focus());
 		const inEditor = document.activeElement?.matches?.("[data-editor]");
 		if (!inEditor) return false;
@@ -1688,6 +1875,19 @@
 		}
 		if (!shortcutsOn() || isTyping(event.target)) return;
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		if (event.key.length === 1) {
+			const holder = composerHoldingKeys();
+			if (holder === "loading") {
+				event.preventDefault();
+				return;
+			}
+			if (holder) {
+				// Focus moves before the character is inserted, so it lands in the composer.
+				const editor = $("[data-editor]", holder);
+				if (editor && !holder.contains(document.activeElement)) editor.focus();
+				return;
+			}
+		}
 		const kind = pageKind();
 		const name = keyName(event);
 		// Enter on a focused link or button already activates it.
@@ -2335,7 +2535,8 @@
 			const input = form.elements[name];
 			const saved = Offline.fieldValue(entry.fields, name);
 			if (input && saved !== input.value) {
-				input.value = saved;
+				if (input.recipientSet) input.recipientSet(saved);
+				else input.value = saved;
 				input.closest("[data-cmp-row]")?.removeAttribute("hidden");
 			}
 		}
@@ -2638,11 +2839,101 @@
 		}
 	});
 
+	/* Attachment viewer: PDFs and images open over the page instead of downloading.
+	   Links keep their download href, so a modified click, an offline page or a browser
+	   that cannot draw PDFs inline still downloads. Arrows step through the message's
+	   other viewable attachments. */
+
+	let viewerItems = [];
+	let viewerIndex = 0;
+
+	function showViewerItem(index) {
+		const dialog = $("[data-viewer-dialog]");
+		const link = viewerItems[index];
+		if (!dialog || !link) return;
+		viewerIndex = index;
+		const name = link.getAttribute("download") || $(".attachment-name", link)?.textContent || "Attachment";
+		$("[data-viewer-title]", dialog).textContent = name;
+		$("[data-viewer-count]", dialog).textContent = viewerItems.length > 1 ? `${index + 1} of ${viewerItems.length}` : "";
+		$$("[data-viewer-step]", dialog).forEach((button) => (button.hidden = viewerItems.length < 2));
+		const src = link.dataset.viewerSrc;
+		$("[data-viewer-open]", dialog).href = src;
+		const download = $("[data-viewer-download]", dialog);
+		download.href = link.href;
+		download.setAttribute("download", name);
+		const stage = $("[data-viewer-stage]", dialog);
+		const view = link.dataset.viewer === "pdf" ? document.createElement("iframe") : document.createElement("img");
+		if (view instanceof HTMLIFrameElement) view.title = name;
+		else view.alt = name;
+		view.src = src;
+		stage.replaceChildren(view);
+	}
+
+	function viewerOpens(link) {
+		if (!navigator.onLine || !$("[data-viewer-dialog]")) return false;
+		// Android Chrome cannot draw a PDF in a frame; it says so here.
+		return link.dataset.viewer !== "pdf" || navigator.pdfViewerEnabled !== false;
+	}
+
+	function openViewer(link) {
+		const dialog = $("[data-viewer-dialog]");
+		const group = link.closest(".attachments") ?? link.parentElement;
+		viewerItems = $$("a.attachment[data-viewer]", group).filter(viewerOpens);
+		showViewerItem(Math.max(0, viewerItems.indexOf(link)));
+		if (!dialog.open) dialog.showModal();
+	}
+
+	function closeViewer() {
+		const dialog = $("[data-viewer-dialog]");
+		if (dialog?.open) dialog.close();
+	}
+
+	function stepViewer(delta) {
+		if (viewerItems.length < 2) return;
+		showViewerItem((viewerIndex + delta + viewerItems.length) % viewerItems.length);
+	}
+
+	document.addEventListener("click", (event) => {
+		const target = event.target instanceof Element ? event.target : null;
+		const link = target?.closest("a.attachment[data-viewer]");
+		if (link) {
+			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !viewerOpens(link)) return;
+			event.preventDefault();
+			openViewer(link);
+			return;
+		}
+		const dialog = target?.closest("[data-viewer-dialog]");
+		if (!dialog) return;
+		const step = target.closest("[data-viewer-step]");
+		if (step) stepViewer(Number(step.dataset.viewerStep));
+		// The close button, or the dark space around the file.
+		if (target.closest("[data-viewer-close]") || target === dialog || target.matches("[data-viewer-stage]")) closeViewer();
+	});
+
+	document.addEventListener("keydown", (event) => {
+		const dialog = $("[data-viewer-dialog]");
+		if (!dialog?.open) return;
+		// The page's shortcuts stay off while the viewer is up; Escape still closes it (the dialog's own cancel).
+		event.stopImmediatePropagation();
+		if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+			event.preventDefault();
+			stepViewer(event.key === "ArrowLeft" ? -1 : 1);
+		}
+	}, true);
+
+	// Stop a PDF or image still loading, and let the next open start clean.
+	document.addEventListener("close", (event) => {
+		if (event.target instanceof Element && event.target.matches("[data-viewer-dialog]")) {
+			$("[data-viewer-stage]", event.target).replaceChildren();
+			viewerItems = [];
+		}
+	}, true);
+
 	// Online, the worker keeps a copy of an attachment as it is downloaded (the
 	// download itself never passes through it); offline, that copy is saved instead.
 	document.addEventListener("click", (event) => {
 		const link = event.target instanceof Element ? event.target.closest("a.attachment") : null;
-		if (!link) return;
+		if (!link || event.defaultPrevented) return;
 		if (navigator.onLine) {
 			postToWorker({ type: "keep-file", url: link.href });
 			return;

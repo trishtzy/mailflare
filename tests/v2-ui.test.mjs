@@ -22,6 +22,7 @@ await build({
 			export { neutralizeEmailHtml, buildMailFrameDocument, plainTextToHtml, resolveContentIds } from "./src/lib/v2/render/mail-frame.ts";
 			export { buildParticipants, chunk, summaryView, memberInView } from "./src/lib/v2/data/list-utils.ts";
 			export { pickActionTargets, parseUndoEntries } from "./src/lib/v2/data/thread-utils.ts";
+			export { inboxStatusFor } from "./src/app/api/messages/bulk/utils.ts";
 			export { buildReplyRecipients, replySubject, buildQuoteHtml, htmlToMailText, parseFromValue, draftForSend, DraftGoneError, DraftSendingError } from "./src/lib/v2/data/compose-utils.ts";
 			export { zonedTime, resolveSnoozeTime } from "./src/lib/v2/data/time-utils.ts";
 			export { formatListDate, initials, recipientSummary, resolveTimeZone } from "./src/lib/v2/render/format.ts";
@@ -30,6 +31,7 @@ await build({
 			export { renderComposer } from "./src/lib/v2/render/compose.ts";
 			export { renderDetails, renderThreadMain } from "./src/lib/v2/render/thread.ts";
 			export { renderListMain } from "./src/lib/v2/render/list.ts";
+			export { attachmentViewerKind, previewContentType } from "./src/lib/email/attachment-preview-utils.ts";
 			export { resolvePushControlState, shownPushControlState, pushKeyFailureState, describePushError, PUSH_OFFLINE_MESSAGE } from "./src/components/settings/push-notifications-utils.ts";
 		`,
 		resolveDir: root,
@@ -180,6 +182,23 @@ test("actions only touch the messages they make sense for", () => {
 	assert.deepEqual(v2.pickActionTargets(candidates, "folder", "drafts"), []);
 });
 
+test("restoring a conversation from Trash brings back your replies, and they return to Sent", () => {
+	const at = (minutes) => new Date(Date.UTC(2026, 0, 1, 0, minutes));
+	const trashed = [
+		{ id: "in1", key: "t", direction: "inbound", status: "trash", folderId: null, read: true, starred: false, createdAt: at(1) },
+		{ id: "out1", key: "t", direction: "outbound", status: "trash", folderId: null, read: true, starred: false, createdAt: at(2) },
+		{ id: "in2", key: "t", direction: "inbound", status: "trash", folderId: null, read: true, starred: false, createdAt: at(3) },
+		{ id: "out2", key: "t", direction: "outbound", status: "trash", folderId: null, read: true, starred: false, createdAt: at(4) },
+	];
+	assert.deepEqual(v2.pickActionTargets(trashed, "inbox", "trash").map((item) => item.id).sort(), ["in1", "in2", "out1", "out2"]);
+	// Moving to Inbox from anywhere else still leaves sent mail where it is.
+	const live = trashed.map((item) => ({ ...item, status: item.direction === "inbound" ? "archived" : "sent" }));
+	assert.deepEqual(v2.pickActionTargets(live, "inbox", "archive").map((item) => item.id).sort(), ["in1", "in2"]);
+	assert.equal(v2.inboxStatusFor({ direction: "inbound", providerMessageId: "<a@b>" }), "received");
+	assert.equal(v2.inboxStatusFor({ direction: "outbound", providerMessageId: "a@cf" }), "sent");
+	assert.equal(v2.inboxStatusFor({ direction: "outbound", providerMessageId: null }), "draft");
+});
+
 test("undo data from the browser is validated before anything is restored", () => {
 	const good = { id: "msg_1", status: "received", folderId: null, read: true };
 	assert.deepEqual(v2.parseUndoEntries(JSON.stringify([good, { ...good, id: "x'; drop" }, { ...good, status: "owned" }, { ...good, read: "yes" }, { ...good, folderId: "fld_1" }])), [good, { ...good, folderId: "fld_1" }]);
@@ -243,6 +262,21 @@ test("list dates read like Gmail in the viewer's zone", () => {
 	assert.equal(v2.initials("Alice Smith"), "AS");
 	assert.equal(v2.initials("  "), "?");
 	assert.equal(v2.recipientSummary(`"Bob B" <bob@x.com>, ME@y.com`, new Set(["me@y.com"])), "Bob B, me");
+	assert.equal(v2.recipientSummary(`"Dji" <DJI@y.com>, me@y.com`, new Set(["me@y.com"]), new Set(["dji@y.com"])), "dji@y.com, me");
+});
+
+test("PDFs and drawable images open in the attachment viewer", () => {
+	assert.equal(v2.attachmentViewerKind("application/pdf", "a.pdf"), "pdf");
+	assert.equal(v2.attachmentViewerKind("Application/PDF; name=a.pdf", "a.pdf"), "pdf");
+	assert.equal(v2.attachmentViewerKind("application/octet-stream", "Invoice.PDF"), "pdf");
+	assert.equal(v2.attachmentViewerKind("application/octet-stream", "data.bin"), null);
+	assert.equal(v2.attachmentViewerKind("image/png", "a.png"), "image");
+	assert.equal(v2.attachmentViewerKind("image/jpg", "a.jpg"), "image");
+	assert.equal(v2.attachmentViewerKind("image/svg+xml", "a.svg"), null);
+	assert.equal(v2.attachmentViewerKind("image/heic", "a.heic"), null);
+	assert.equal(v2.attachmentViewerKind("text/calendar", "invite.ics"), null);
+	assert.equal(v2.previewContentType("application/octet-stream", "a.pdf"), "application/pdf");
+	assert.equal(v2.previewContentType("text/csv", "a.pdf"), "text/csv");
 });
 
 test("lists read the conversation summary except for searches and drafts", () => {

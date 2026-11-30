@@ -1,6 +1,7 @@
 import { getHiddenEnvelopeRecipient, summarizeAuthentication, formatAuthenticationCheck, formatTransportSecurity } from "@/components/messages/message-header-details-utils";
 import type { MessageHeaderDetails } from "@/lib/email/header-types";
 import { splitEmailAddressList } from "@/lib/email/address";
+import { attachmentViewerKind } from "@/lib/email/attachment-preview-utils";
 import { cx, html, raw, type Html } from "../html";
 import { icon } from "../icons";
 import type { V2Context, V2Folder, V2Thread, V2ThreadMessage, V2ViewKey } from "../types";
@@ -20,7 +21,10 @@ export type ThreadPageInput = {
 	olderHref: string | null;
 	folders: V2Folder[];
 	timeZone: string;
+	/** Each mailbox's own address, shown as "me". */
 	ownAddresses: Set<string>;
+	/** The viewer's other addresses (aliases, catch-alls), shown in full. */
+	aliasAddresses: Set<string>;
 	/** Messages to show open: the newest and any that were unread. */
 	expandedIds: Set<string>;
 	replySlot?: Html | null;
@@ -28,9 +32,9 @@ export type ThreadPageInput = {
 
 const STATUS_LABELS: Record<string, string> = { received: "Inbox", archived: "Archive", spam: "Spam", trash: "Trash", sent: "Sent", queued: "Scheduled" };
 
-/** Plain-text bodies fold everything from the first "On … wrote:" line, like quoted HTML. */
+/** Plain-text bodies fold everything from the first "On … wrote:" line or Outlook "From: / Sent:" header, like quoted HTML. */
 function renderTextBody(text: string): Html {
-	const match = text.match(/^(?:On .{4,200}wrote:|-{2,}\s*Original Message\s*-{2,}|-{5,} ?Forwarded message ?-{5,})\s*$/m);
+	const match = text.match(/^(?:On .{4,200}wrote:|-{2,}\s*Original Message\s*-{2,}|-{5,} ?Forwarded message ?-{5,}|\*?From:\*? .+\r?\n\*?(?:Sent|Date):\*? .+)\s*$/m);
 	if (!match || match.index === undefined || match.index < 1) {
 		return html`<div class="mail-text">${raw(plainTextToHtml(text))}</div>`;
 	}
@@ -38,6 +42,13 @@ function renderTextBody(text: string): Html {
 	const quoted = text.slice(match.index);
 	return html`<div class="mail-text">${raw(plainTextToHtml(latest))}</div>
 		<details class="quote-fold"><summary aria-label="Show trimmed content" title="Show trimmed content">•••</summary><div class="mail-text is-quote">${raw(plainTextToHtml(quoted))}</div></details>`;
+}
+
+/** PDFs and images open in the page's viewer; the link stays a download for everything else. */
+function viewerAttributes(messageId: string, file: V2ThreadMessage["attachments"][number]): Html {
+	const kind = attachmentViewerKind(file.contentType, file.filename);
+	if (!kind) return html``;
+	return html` data-viewer="${kind}" data-viewer-src="${`/api/messages/${messageId}/attachments/${file.id}?preview=1`}"`;
 }
 
 export function renderMessageBody(message: V2ThreadMessage): Html {
@@ -48,7 +59,7 @@ export function renderMessageBody(message: V2ThreadMessage): Html {
 	return html`<div class="msg-content" id="${`body-${message.id}`}">
 		${body}
 		${files.length ? html`<div class="attachments">${files.map((file) => html`
-			<a class="attachment" href="${`/api/messages/${message.id}/attachments/${file.id}?download=1`}" hx-boost="false" download="${file.filename}">
+			<a class="attachment" href="${`/api/messages/${message.id}/attachments/${file.id}?download=1`}" hx-boost="false" download="${file.filename}"${viewerAttributes(message.id, file)}>
 				<span class="attachment-icon">${icon("paperclip")}</span>
 				<span class="attachment-name">${file.filename}</span>
 				<span class="attachment-size">${formatSize(file.size)}</span>
@@ -61,8 +72,8 @@ function renderMessage(message: V2ThreadMessage, input: ThreadPageInput, expande
 	const name = message.direction === "outbound" ? "me" : displayName(message.fromAddr, message.fromName);
 	const fullName = message.direction === "outbound" ? displayName(message.fromAddr, message.fromName) : name;
 	const address = bareAddress(message.fromAddr);
-	const to = recipientSummary(message.toAddr, input.ownAddresses);
-	const cc = recipientSummary(message.ccAddr, input.ownAddresses);
+	const to = recipientSummary(message.toAddr, input.ownAddresses, input.aliasAddresses);
+	const cc = recipientSummary(message.ccAddr, input.ownAddresses, input.aliasAddresses);
 	const hidden = getHiddenEnvelopeRecipient({
 		id: message.id,
 		direction: message.direction,
