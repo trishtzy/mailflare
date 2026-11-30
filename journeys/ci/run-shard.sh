@@ -5,6 +5,11 @@ set -uo pipefail
 SHARD="${1:?usage: run-shard.sh k/n [runner flags]}"
 shift
 OUT="${OUT:-journey-results}"
+# The image is restored from a cached snapshot, so its Google Play services are out of date and the
+# Play Store updates them a few minutes after boot. Replacing Play services kills Chrome, which depends
+# on it, in the middle of a journey (signal 9, home screen in front, nothing in the crash log). Nothing
+# here needs the Play Store, so it is turned off before it gets that far.
+adb shell pm disable-user --user 0 com.android.vending || echo "could not turn the Play Store off"
 t0=$SECONDS
 until [ -f "$OUT/server.ready" ] || [ -f "$OUT/server.failed" ]; do
 	if [ $((SECONDS - t0)) -gt 600 ]; then echo "server did not start"; exit 1; fi
