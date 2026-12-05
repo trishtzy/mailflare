@@ -31,6 +31,9 @@ export type InboxRuleDestination = {
 	folderId: string | null;
 };
 
+/** What the sending server is told about mail for an alias that was turned off. */
+export const DISABLED_ALIAS_REJECT_REASON = "Address not found";
+
 type RuleRow = typeof routingRules.$inferSelect;
 
 export type RuleMatchInput = {
@@ -46,7 +49,8 @@ export type RuleMatchInput = {
  * Domain-scope rules are evaluated in three phases so that a broad catch-all can never
  * shadow a real mailbox:
  *   1. `reject` rules (block lists) — highest precedence, evaluated before delivery.
- *   2. exact mailbox, then multi-domain mailbox aliases.
+ *   2. exact mailbox, then aliases (one that is turned off rejects), then multi-domain
+ *      mailbox addresses.
  *   3. remaining `forward` / `store` rules — the catch-all fallback.
  * Within each phase rules run by descending priority, then oldest first.
  */
@@ -89,8 +93,15 @@ export async function resolveInboundAddress(
 	const exactMailbox = exactMailboxes.find(
 		(mailbox) => normalizeRecipientLocalPart(mailbox.localPart) === parsed.localPart,
 	);
+	const alias = exactMailbox ? null : await resolveMailboxAlias(db, domain.id, parsed.localPart);
+	// An alias that was turned off still owns its address: refuse the mail here, or a
+	// catch-all in phase 3 would deliver it after all. The reason says nothing about
+	// the address having existed.
+	if (alias?.disabled) {
+		return { action: "reject", rejectReason: DISABLED_ALIAS_REJECT_REASON };
+	}
 	const mailbox = exactMailbox
-		?? await resolveMailboxAlias(db, domain.id, parsed.localPart)
+		?? alias?.mailbox
 		?? await resolveMailboxDomainAlias(db, parsed.localPart, parsed.normalizedAddress);
 
 	if (mailbox) {
@@ -195,17 +206,19 @@ export async function recordRuleMatch(db: AppDatabase, ruleId: string): Promise<
 
 async function resolveMailboxAlias(db: AppDatabase, domainId: string, localPart: string) {
 	const rows = await db
-		.select({ mailbox: mailboxes, aliasLocalPart: mailboxAliases.localPart })
+		.select({ mailbox: mailboxes, aliasLocalPart: mailboxAliases.localPart, disabled: mailboxAliases.disabled })
 		.from(mailboxAliases)
 		.innerJoin(mailboxes, eq(mailboxAliases.mailboxId, mailboxes.id))
 		.where(and(
 			eq(mailboxAliases.domainId, domainId),
 			eq(mailboxes.disabled, false),
 		));
-	const row = rows.find(
+	// Two aliases can normalise to one address (`a.b` and `ab`); an enabled one wins.
+	const matches = rows.filter(
 		(item) => normalizeRecipientLocalPart(item.aliasLocalPart) === localPart,
 	);
-	return row?.mailbox ?? null;
+	const row = matches.find((item) => !item.disabled) ?? matches[0];
+	return row ? { mailbox: row.mailbox, disabled: row.disabled } : null;
 }
 
 async function resolveMailboxDomainAlias(

@@ -91,6 +91,10 @@ export const mailboxAliases = sqliteTable(
 			.notNull()
 			.references(() => domains.id, { onDelete: "cascade" }),
 		localPart: text("local_part").notNull(),
+		/** What the alias was handed out for; shown only to whoever manages the mailbox. */
+		label: text("label"),
+		/** Off: mail to the address is rejected and the mailbox cannot send as it. */
+		disabled: integer("disabled", { mode: "boolean" }).notNull().default(false),
 		createdAt: integer("created_at", { mode: "timestamp" })
 			.notNull()
 			.$defaultFn(() => new Date()),

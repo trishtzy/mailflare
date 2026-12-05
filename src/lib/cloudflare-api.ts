@@ -160,11 +160,26 @@ export async function getEmailRoutingSettings(
 	);
 }
 
+const ROUTING_RULES_PAGE_SIZE = 50;
+
+/**
+ * Every routing rule of the zone. The API pages its answer (20 by default), and
+ * each mailbox address and alias is a rule, so one page would hide the rest
+ * from `ensureEmailRoutingRuleToWorker` and `deleteEmailRoutingRuleForAddress`.
+ */
 export async function listEmailRoutingRules(env: CloudflareEnv, zoneId: string) {
-	return cfRequest<CfEmailRoutingRule[]>(
-		env,
-		`/zones/${zoneId}/email/routing/rules`,
-	);
+	const rules: CfEmailRoutingRule[] = [];
+	for (let page = 1; page <= 100; page++) {
+		const batch = await cfRequest<CfEmailRoutingRule[]>(
+			env,
+			`/zones/${zoneId}/email/routing/rules?page=${page}&per_page=${ROUTING_RULES_PAGE_SIZE}`,
+		);
+		// An answer that ignored `page` would repeat itself for ever.
+		if (batch[0]?.id && rules.some((rule) => rule.id === batch[0].id)) break;
+		rules.push(...batch);
+		if (batch.length < ROUTING_RULES_PAGE_SIZE) break;
+	}
+	return rules;
 }
 
 export async function deleteEmailRoutingRule(

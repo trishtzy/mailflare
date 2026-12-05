@@ -34,6 +34,8 @@ export type MailboxAlias = {
 	domainId: string;
 	localPart: string;
 	hostname: string;
+	label: string | null;
+	disabled: boolean;
 	createdAt: string;
 };
 

@@ -8,6 +8,7 @@ import { getCachedBranding } from "@/lib/branding/service";
 import type { Branding } from "@/lib/branding/types";
 import type { AttachmentContent } from "@/lib/email/attachment-types";
 import { getMessageHeaderDetailsForUser } from "@/lib/email/message-headers";
+import { MailboxAliasError, createMailboxAlias, deleteMailboxAlias, updateMailboxAlias } from "@/lib/mailboxes/aliases";
 import { MessageActionError } from "@/lib/messages/actions";
 import { isPushSubscriptionRegistered, removePushSubscription, savePushSubscription } from "@/lib/push/delivery";
 import { getPushConfig, parsePushSubscription } from "@/lib/push/push-utils";
@@ -37,6 +38,7 @@ import { parseUndoEntries, type UndoEntry } from "./data/thread-utils";
 import { resolveSnoozeTime } from "./data/time-utils";
 import { defaultSender, navStateFor, readCookie, renderComposePage, renderRoute, timeZoneOf, withSenders, writeScope } from "./pages";
 import { renderNav, renderToast, SERVICE_WORKER_URL } from "./render/layout";
+import { aliasesHref } from "./render/aliases";
 import { renderComposer, renderDock } from "./render/compose";
 import { formatFullDate } from "./render/format";
 import { renderDetails, renderMessageBody } from "./render/thread";
@@ -299,6 +301,58 @@ async function handleUndo(ctx: V2Context, form: FormData): Promise<Response> {
 	return respondWithPage(ctx, returnTo, { toast: html`<span>Action undone.</span>` });
 }
 
+/**
+ * Creating, changing and deleting an alias from /v2/aliases. Every outcome is
+ * answered with that page and a toast, a refusal included: the page is what
+ * shows the state the mailbox's aliases are really in.
+ */
+async function handleAliases(ctx: V2Context, name: string, form: FormData): Promise<Response> {
+	const mailboxId = String(form.get("mailbox") ?? "");
+	const aliasId = String(form.get("alias") ?? "");
+	const refuse = async (message: string, status: number): Promise<Response> => {
+		const path = aliasesHref(ID.test(mailboxId) ? mailboxId : null);
+		const toast = html`<span>${message}</span>`;
+		if (ctx.htmx) return respondWithPage(ctx, path, { toast });
+		// Without script a redirect would lose the reason.
+		const page = await renderRoute(at(ctx, path), { toast });
+		return htmlResponse(page.body, { status });
+	};
+	if (!ID.test(mailboxId)) return refuse("Choose a mailbox first.", 422);
+	const db = getDb(ctx.env);
+	try {
+		if (name === "aliases/create") {
+			const alias = await createMailboxAlias(ctx.env, db, ctx.user, mailboxId, {
+				domainId: String(form.get("domainId") ?? ""),
+				localPart: String(form.get("localPart") ?? ""),
+				label: String(form.get("label") ?? ""),
+			});
+			return respondWithPage(ctx, aliasesHref(mailboxId, alias.id), {
+				toast: html`<span>${`${alias.localPart}@${alias.hostname}`} is ready.</span>`,
+			});
+		}
+		if (!ID.test(aliasId)) return refuse("That alias no longer exists.", 404);
+		if (name === "aliases/delete") {
+			const address = await deleteMailboxAlias(ctx.env, db, ctx.user, mailboxId, aliasId);
+			return respondWithPage(ctx, aliasesHref(mailboxId), { toast: html`<span>${address} deleted.</span>` });
+		}
+		const disabled = form.get("disabled");
+		const label = form.get("label");
+		const address = await updateMailboxAlias(ctx.env, db, ctx.user, mailboxId, aliasId, {
+			...(disabled === "1" || disabled === "0" ? { disabled: disabled === "1" } : {}),
+			...(typeof label === "string" ? { label } : {}),
+		});
+		const message = disabled === "1"
+			? `${address} is off. Mail sent to it is refused.`
+			: disabled === "0"
+				? `${address} is on.`
+				: "Note saved.";
+		return respondWithPage(ctx, aliasesHref(mailboxId), { toast: html`<span>${message}</span>` });
+	} catch (error) {
+		if (error instanceof MailboxAliasError) return refuse(error.message, error.status);
+		throw error;
+	}
+}
+
 function composeInputFrom(form: FormData, ctx: V2Context): ComposeInput | { error: string } {
 	let from = parseFromValue(String(form.get("from") ?? ""));
 	if (from?.address === "*") {
@@ -521,6 +575,10 @@ async function route(request: Request, env: CloudflareEnv): Promise<Response> {
 			// The service worker keeps opened bodies for offline reading under this user.
 			return htmlResponse(renderMessageBody(message), { headers: { "X-Mailflare-User": user.id } });
 		}
+		if (route.name === "aliases") {
+			const page = await renderRoute(ctx);
+			return htmlResponse(page.body, { status: page.status });
+		}
 		if (name === "contacts") return handleContacts(ctx);
 		// For pages without data-vapid-key (classic settings, the service worker re-subscribing).
 		if (name === "push" && id === "key") return jsonResponse({ publicKey: ctx.vapidPublicKey, serviceWorker: SERVICE_WORKER_URL });
@@ -594,6 +652,10 @@ async function route(request: Request, env: CloudflareEnv): Promise<Response> {
 		}
 		case "send":
 			return handleSend(ctx, form, currentPagePath(request, url));
+		case "aliases/create":
+		case "aliases/update":
+		case "aliases/delete":
+			return handleAliases(ctx, name, form);
 		case "prefs": {
 			const cookies: string[] = [];
 			const theme = String(form.get("theme") ?? "");

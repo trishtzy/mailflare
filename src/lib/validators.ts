@@ -189,13 +189,20 @@ export const updateMailboxSchema = z.object({
 
 export const createMailboxAliasSchema = z.object({
 	domainId: z.string().min(1),
+	/** Left out or empty, the server generates a random address. */
 	localPart: z
 		.string()
 		.trim()
-		.min(1)
 		.max(64)
-		.regex(/^[a-zA-Z0-9._%+-]+$/)
-		.transform((value) => value.toLowerCase()),
+		.regex(/^[a-zA-Z0-9._%+-]*$/)
+		.transform((value) => value.toLowerCase())
+		.optional(),
+	label: z.string().max(200).nullable().optional(),
+});
+
+export const updateMailboxAliasSchema = z.object({
+	label: z.string().max(200).nullable().optional(),
+	disabled: z.boolean().optional(),
 });
 
 export const folderSchema = z.object({

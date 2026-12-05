@@ -1,4 +1,6 @@
+import { getDb } from "@/db";
 import { getEmailAddressList } from "@/lib/email/address";
+import { getManagedMailbox, listAliasDomains, listMailboxAliases } from "@/lib/mailboxes/aliases";
 import { html, type Html } from "./html";
 import { getView, listHref, parseV2Path, threadHref } from "./paths";
 import type { V2Context, V2ViewKey } from "./types";
@@ -6,6 +8,7 @@ import { loadCounts, loadFolder, loadFolders, loadSenders } from "./data/context
 import { emptyDraft, loadDraft } from "./data/compose";
 import { loadList, loadListWindow, V2_PAGE_SIZE } from "./data/list";
 import { loadThread, markRead } from "./data/thread";
+import { renderAliasesMain } from "./render/aliases";
 import { renderComposePageMain, renderComposer } from "./render/compose";
 import { appNameOf } from "./render/branding";
 import { resolveTimeZone } from "./render/format";
@@ -89,6 +92,7 @@ function notFound(ctx: V2Context, nav: NavState, message = "That page doesn't ex
 /** Render whatever page `ctx.url` names. Used for GETs and to answer actions. */
 export async function renderRoute(ctx: V2Context, extras: { toast?: Html | null } = {}): Promise<PageResult> {
 	const route = parseV2Path(ctx.url.pathname);
+	if (route.kind === "action" && route.name === "aliases") return renderAliasesPage(ctx, extras);
 	if (route.kind !== "view") {
 		return notFound(ctx, await navStateFor(ctx, { view: "inbox", folderId: null }));
 	}
@@ -184,6 +188,40 @@ export async function renderRoute(ctx: V2Context, extras: { toast?: Html | null 
 		emptyText: EMPTY_TEXT[route.view],
 	});
 	return { status: 200, body: renderPage(ctx, { title: pageTitle(label, unread, ctx), nav, q, main, toast: extras.toast }) };
+}
+
+const ALIAS_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The aliases of one mailbox the viewer manages: `?mailbox=`, else the mailbox
+ * the views are scoped to, else the first. It is no mail view, so it renders
+ * here for a GET, for the answer to its own actions and for /v2/poll alike.
+ */
+async function renderAliasesPage(ctx: V2Context, extras: { toast?: Html | null } = {}): Promise<PageResult> {
+	const manageable = ctx.mailboxes.filter((mailbox) => mailbox.canManage);
+	const wanted = ctx.url.searchParams.get("mailbox");
+	const candidate = manageable.find((mailbox) => mailbox.id === wanted)
+		?? manageable.find((mailbox) => mailbox.id === ctx.selectedMailboxId)
+		?? manageable[0]
+		?? null;
+	const db = getDb(ctx.env);
+	// `ctx.mailboxes` is cached for a few seconds; what is listed is decided by the database.
+	const managed = candidate ? await getManagedMailbox(db, ctx.user, candidate.id) : null;
+	const mailbox = managed ? candidate : null;
+	const [nav, aliases, domains] = await Promise.all([
+		navStateFor(ctx, { view: "inbox", folderId: null, page: "aliases" }),
+		managed ? listMailboxAliases(db, managed.id) : Promise.resolve([]),
+		managed ? listAliasDomains(db, managed) : Promise.resolve([]),
+	]);
+	const created = ctx.url.searchParams.get("new");
+	const main = renderAliasesMain({
+		mailboxes: manageable,
+		mailbox,
+		aliases,
+		domains,
+		newAliasId: created && ALIAS_ID.test(created) ? created : null,
+	});
+	return { status: 200, body: renderPage(ctx, { title: `Aliases${mailbox ? ` - ${mailbox.address}` : ""} - ${appNameOf(ctx)}`, nav, main, toast: extras.toast }) };
 }
 
 /** A full-page composer (mobile compose, "compose in a new tab"). */
