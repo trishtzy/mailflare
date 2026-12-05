@@ -13,7 +13,7 @@ export async function getMailboxAliasAddresses(
 		.select({ localPart: mailboxAliases.localPart, hostname: domains.hostname })
 		.from(mailboxAliases)
 		.innerJoin(domains, eq(mailboxAliases.domainId, domains.id))
-		.where(eq(mailboxAliases.mailboxId, mailboxId));
+		.where(and(eq(mailboxAliases.mailboxId, mailboxId), eq(mailboxAliases.disabled, false)));
 	return aliases.map((alias) => `${alias.localPart}@${alias.hostname}`.toLowerCase());
 }
 
@@ -101,7 +101,7 @@ export async function getMailboxDomainAddressesByMailbox(
 		.select({ mailboxId: mailboxAliases.mailboxId, localPart: mailboxAliases.localPart, hostname: domains.hostname })
 		.from(mailboxAliases)
 		.innerJoin(domains, eq(mailboxAliases.domainId, domains.id))
-		.where(inArray(mailboxAliases.mailboxId, list.map((mailbox) => mailbox.id)));
+		.where(and(inArray(mailboxAliases.mailboxId, list.map((mailbox) => mailbox.id)), eq(mailboxAliases.disabled, false)));
 	const aliasesByMailbox = groupBy(aliasRows, (row) => row.mailboxId);
 
 	const ownerIds = [...new Set(list.filter((mailbox) => mailbox.useAllDomains).map((mailbox) => primaryById.get(mailbox.domainId)?.userId).filter((id): id is string => !!id))];

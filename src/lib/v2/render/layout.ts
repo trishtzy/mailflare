@@ -6,7 +6,7 @@ import { brandingHeadOf } from "./branding";
 import { formatCount } from "./format";
 import { V2_META_CSP } from "../security-utils";
 
-export const ASSET_VERSION = "30";
+export const ASSET_VERSION = "31";
 export const HTMX_VERSION = "2.0.11";
 
 /** The service worker's URL carries the asset versions it precaches (public/sw.js). */
@@ -32,7 +32,8 @@ const HTMX_CONFIG = JSON.stringify({
 export type NavState = {
 	counts: V2Counts;
 	folders: V2Folder[];
-	active: { view: V2ViewKey; folderId: string | null };
+	/** `page` names a page that is no mail view (Aliases); no view is highlighted then. */
+	active: { view: V2ViewKey; folderId: string | null; page?: "aliases" };
 };
 
 function navCount(value: number, kind: "unread" | "total" = "unread"): Html {
@@ -42,7 +43,7 @@ function navCount(value: number, kind: "unread" | "total" = "unread"): Html {
 export function renderNav(ctx: V2Context, nav: NavState): Html {
 	const selected = ctx.mailboxes.find((mailbox) => mailbox.id === ctx.selectedMailboxId);
 	const items = V2_VIEWS.map((view) => {
-		const active = nav.active.view === view.key;
+		const active = !nav.active.page && nav.active.view === view.key;
 		const count = view.key === "inbox"
 			? navCount(nav.counts.inbox)
 			: view.key === "spam"
@@ -55,7 +56,7 @@ export function renderNav(ctx: V2Context, nav: NavState): Html {
 		</a>`;
 	});
 	const folders = nav.folders.map((folder) => {
-		const active = nav.active.view === "folder" && nav.active.folderId === folder.id;
+		const active = !nav.active.page && nav.active.view === "folder" && nav.active.folderId === folder.id;
 		return html`<a class="${cx("nav-item", active && "is-active", folder.unread > 0 && "has-unread")}" href="${listHref("folder", { folderId: folder.id })}" title="${folder.name}" ${active ? html`aria-current="page"` : ""}>
 			<span class="folder-dot" data-color="${folder.color ?? ""}">${icon("folder")}</span><span class="nav-label">${folder.name}</span>${navCount(folder.unread)}
 		</a>`;
@@ -80,6 +81,7 @@ export function renderNav(ctx: V2Context, nav: NavState): Html {
 		${folders.length ? html`<div class="nav-heading">Folders</div><div class="nav-list">${folders}</div>` : ""}
 		<div class="sidebar-foot">
 			${ctx.vapidPublicKey ? renderPushToggle() : ""}
+			${ctx.mailboxes.some((mailbox) => mailbox.canManage) ? html`<a class="${cx("nav-item subtle", nav.active.page === "aliases" && "is-active")}" href="/v2/aliases" title="Aliases" ${nav.active.page === "aliases" ? html`aria-current="page"` : ""}>${icon("at-sign")}<span class="nav-label">Aliases</span></a>` : ""}
 			<a class="nav-item subtle" href="/v2/settings" hx-boost="false" title="Settings">${icon("settings")}<span class="nav-label">Settings</span></a>
 			<button type="button" class="nav-item subtle" data-help title="Keyboard shortcuts">${icon("keyboard")}<span class="nav-label">Keyboard shortcuts</span><kbd>?</kbd></button>
 			<a class="nav-item subtle" href="${`/v2/switch?to=classic&from=${encodeURIComponent(ctx.url.pathname)}`}" hx-boost="false" title="Switch to classic">${icon("layout")}<span class="nav-label">Switch to classic</span></a>

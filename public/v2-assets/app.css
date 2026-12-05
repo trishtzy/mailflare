@@ -974,6 +974,63 @@ body.is-loading .progress { opacity: 1; transform: scaleX(.7); transition: trans
 	.attachment { width: auto; min-width: 0; }
 }
 
+/* Aliases: one mailbox's extra addresses, each with a note and an on/off switch. */
+.aliases { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 96px; display: flex; flex-direction: column; gap: 16px; }
+/* flex: none, or the list (overflow: hidden for its corners) would shrink to fit instead of scrolling. */
+.aliases > * { flex: none; width: 100%; max-width: 760px; }
+.aliases-intro { margin: 0; color: var(--text-2); line-height: 1.5; }
+.alias-mailboxes { display: flex; flex-wrap: wrap; gap: 8px; }
+.alias-mailbox { padding: 6px 14px; border: 1px solid var(--border-strong); border-radius: 18px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.alias-mailbox:hover { background: var(--surface-2); }
+.alias-mailbox.is-active { background: var(--accent-soft); border-color: transparent; font-weight: 600; }
+.alias-new { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.alias-new input[type="text"], .alias-new select, .alias-edit-form input {
+	height: 36px;
+	min-width: 0;
+	padding: 0 10px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	color: var(--text);
+	font: inherit;
+}
+.alias-new-address { display: flex; align-items: center; gap: 6px; flex: 1 1 100%; min-width: 0; }
+.alias-new-address input { flex: 1 1 160px; }
+.alias-new-address select { flex: 0 1 auto; max-width: 50%; }
+.alias-at { color: var(--muted); }
+.alias-domain { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alias-new > input[type="text"] { flex: 1 1 220px; }
+.alias-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.alias-row { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 16px; }
+.alias-row + .alias-row { border-top: 1px solid var(--border); }
+.alias-row.is-new { background: var(--accent-softer); }
+.alias-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.alias-address { font-family: var(--mono); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
+.alias-row.is-off .alias-address { color: var(--muted); text-decoration: line-through; }
+.alias-note { color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
+.alias-state { color: var(--muted); font-size: 12px; }
+.alias-row.is-new .alias-state { color: var(--success); }
+.alias-edit > summary { width: fit-content; color: var(--accent); font-size: 12px; cursor: pointer; list-style: none; }
+.alias-edit > summary::-webkit-details-marker { display: none; }
+.alias-edit-form { display: flex; gap: 8px; margin: 8px 0 4px; }
+.alias-edit-form input { flex: 1; }
+.alias-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.alias-toggle { height: 32px; padding: 0 14px; font-size: 13px; }
+.alias-delete { color: var(--danger); }
+.alias-empty { padding: 40px 24px; }
+@media (max-width: 599px) {
+	.aliases { padding: 12px 12px 96px; }
+	.alias-row { flex-direction: column; align-items: stretch; gap: 6px; padding: 12px 8px 8px 12px; }
+	.alias-actions { justify-content: flex-end; }
+	.alias-new .button { flex: 1 1 100%; }
+}
+@media (pointer: coarse) {
+	.alias-new input[type="text"], .alias-new select, .alias-edit-form input, .alias-toggle { height: 44px; font-size: 16px; }
+	.alias-toggle { font-size: 14px; }
+	.alias-mailbox { padding: 11px 16px; }
+	.alias-edit > summary { padding: 8px 0; }
+}
+
 /* Touch screens: every control is at least 44px, rows swipe, lists pull to refresh. */
 @media (pointer: coarse) {
 	.icon-button, .toolbar .icon-button, .toolbar .tb-select, .row-star, .row-select { width: 44px; height: 44px; }

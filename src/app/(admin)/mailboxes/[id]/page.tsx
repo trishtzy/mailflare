@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AtSign, Save, Trash2, UserPlus } from "lucide-react";
+import { AtSign, Save, Shuffle, Trash2, UserPlus } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import {
   createMailboxAlias,
   deleteMailbox,
@@ -28,6 +29,7 @@ import {
   getMailboxAddress,
   grantSharedInboxAccess,
   revokeSharedInboxAccess,
+  updateMailboxAlias,
   updateMailboxSettings,
 } from "./utils";
 import MailboxAvatarForm from "./MailboxAvatarForm";
@@ -41,6 +43,7 @@ export default function MailboxSettingsPage() {
   const [selectedUserId, setSelectedUserId] = useState("");
   const [aliasLocalPart, setAliasLocalPart] = useState("");
   const [aliasDomainId, setAliasDomainId] = useState("");
+  const [aliasLabel, setAliasLabel] = useState("");
 
   const mailbox = useQuery({
     queryKey: ["mailbox", mailboxId],
@@ -79,15 +82,23 @@ export default function MailboxSettingsPage() {
     enabled: !!mailboxId,
   });
   const addAlias = useMutation({
-    mutationFn: () =>
+    // A blank name asks the server for a random, disposable address.
+    mutationFn: (random: boolean) =>
       createMailboxAlias(mailboxId, {
         domainId: aliasDomainId,
-        localPart: aliasLocalPart.trim(),
+        localPart: random ? "" : aliasLocalPart.trim(),
+        label: aliasLabel.trim(),
       }),
     onSuccess: async () => {
       setAliasLocalPart("");
+      setAliasLabel("");
       await qc.invalidateQueries({ queryKey: ["mailbox", mailboxId, "aliases"] });
     },
+  });
+  const toggleAlias = useMutation({
+    mutationFn: (input: { aliasId: string; disabled: boolean }) =>
+      updateMailboxAlias(mailboxId, input.aliasId, { disabled: input.disabled }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["mailbox", mailboxId, "aliases"] }),
   });
   const removeAlias = useMutation({
     mutationFn: (aliasId: string) => deleteMailboxAlias(mailboxId, aliasId),
@@ -209,7 +220,8 @@ export default function MailboxSettingsPage() {
           <CardTitle>Aliases</CardTitle>
           <CardDescription>
             Extra addresses that deliver to this mailbox. You can also send mail
-            from any alias.
+            from any alias. Turn one off to refuse mail sent to it without
+            giving the address up.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 pt-5">
@@ -221,10 +233,26 @@ export default function MailboxSettingsPage() {
             >
               <div className="flex min-w-0 items-center gap-2">
                 <AtSign className="h-4 w-4 shrink-0 text-neutral-400" />
-                <p className="truncate no-font-mono text-sm font-medium text-neutral-900">
-                  {alias.localPart}@{alias.hostname}
-                </p>
+                <div className="min-w-0">
+                  <p
+                    className={`break-all no-font-mono text-sm font-medium ${alias.disabled ? "text-neutral-400 line-through" : "text-neutral-900"}`}
+                  >
+                    {alias.localPart}@{alias.hostname}
+                  </p>
+                  {alias.label && (
+                    <p className="truncate text-xs text-neutral-500">{alias.label}</p>
+                  )}
+                </div>
               </div>
+              <div className="flex shrink-0 items-center gap-1">
+              <Switch
+                checked={!alias.disabled}
+                aria-label={`Receive mail at ${alias.localPart}@${alias.hostname}`}
+                disabled={toggleAlias.isPending}
+                onCheckedChange={(checked) =>
+                  toggleAlias.mutate({ aliasId: alias.id, disabled: !checked })
+                }
+              />
               <Button
                 type="button"
                 size="icon"
@@ -235,6 +263,7 @@ export default function MailboxSettingsPage() {
               >
                 <Trash2 className="h-4 w-4 text-red-600" />
               </Button>
+              </div>
             </div>
           ))}
           {aliases.data && aliases.data.aliases.length === 0 && (
@@ -249,7 +278,14 @@ export default function MailboxSettingsPage() {
                 : "Failed to load aliases"}
             </p>
           )}
-          <div className="flex gap-2">
+          <Input
+            value={aliasLabel}
+            onChange={(event) => setAliasLabel(event.target.value)}
+            placeholder="Note (optional), e.g. where you used it"
+            maxLength={100}
+            disabled={addAlias.isPending}
+          />
+          <div className="flex flex-wrap gap-2">
             <Input
               value={aliasLocalPart}
               onChange={(event) => setAliasLocalPart(event.target.value)}
@@ -272,15 +308,31 @@ export default function MailboxSettingsPage() {
             <Button
               type="button"
               disabled={!aliasLocalPart.trim() || !aliasDomainId || addAlias.isPending}
-              onClick={() => addAlias.mutate()}
+              onClick={() => addAlias.mutate(false)}
             >
               <AtSign className="h-4 w-4" />
               {addAlias.isPending ? "Adding..." : "Add alias"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!aliasDomainId || addAlias.isPending}
+              onClick={() => addAlias.mutate(true)}
+            >
+              <Shuffle className="h-4 w-4" />
+              Random address
             </Button>
           </div>
           {addAlias.isError && (
             <p className="text-sm text-red-600">
               {addAlias.error instanceof Error ? addAlias.error.message : "Failed to add alias"}
+            </p>
+          )}
+          {toggleAlias.isError && (
+            <p className="text-sm text-red-600">
+              {toggleAlias.error instanceof Error
+                ? toggleAlias.error.message
+                : "Failed to update alias"}
             </p>
           )}
           {removeAlias.isError && (

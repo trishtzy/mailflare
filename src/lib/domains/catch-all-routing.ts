@@ -1,6 +1,7 @@
-import { cfRequest } from "@/lib/cloudflare-api";
+import { cfRequest, getZone } from "@/lib/cloudflare-api";
 import type { CfEmailRoutingRule } from "@/lib/cloudflare-api.types";
 import { getEmailWorkerName } from "@/lib/cloudflare-api-utils";
+import { isZoneApex } from "@/lib/domains/utils";
 
 export async function getEmailRoutingCatchAll(
 	env: CloudflareEnv,
@@ -14,6 +15,36 @@ export async function getEmailRoutingCatchAll(
 	} catch {
 		// A zone without Email Routing has no catch-all to read; treat it as absent.
 		return null;
+	}
+}
+
+/** Whether a zone's catch-all, as read from the API, hands every message to the Worker. */
+export function catchAllRoutesToWorker(rule: CfEmailRoutingRule | null, workerName: string): boolean {
+	if (!rule?.enabled) return false;
+	if (!rule.matchers?.some((matcher) => matcher.type === "all")) return false;
+	const actions = rule.actions ?? [];
+	return actions.length > 0 && actions.every((action) => action.type === "worker" && !!action.value?.includes(workerName));
+}
+
+/**
+ * Whether mail for any address at `hostname` already reaches the Worker through
+ * the zone's catch-all, so the address needs no routing rule of its own.
+ * Cloudflare's catch-all covers the zone's apex only: an address on a subdomain
+ * always needs its literal rule. Anything that cannot be read answers false,
+ * which costs a rule but never mail.
+ */
+export async function workerCatchAllCovers(
+	env: CloudflareEnv,
+	zoneId: string,
+	hostname: string,
+): Promise<boolean> {
+	if (zoneId === "manual") return false;
+	try {
+		const zone = await getZone(env, zoneId);
+		if (!isZoneApex(hostname.toLowerCase(), zone.name.toLowerCase())) return false;
+		return catchAllRoutesToWorker(await getEmailRoutingCatchAll(env, zoneId), getEmailWorkerName());
+	} catch {
+		return false;
 	}
 }
 

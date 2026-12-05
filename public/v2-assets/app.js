@@ -53,6 +53,30 @@
 		scheduleToastHide();
 	}
 
+	/** Puts `text` on the clipboard; pages served without HTTPS have no Clipboard API. */
+	function copyText(text) {
+		const done = () => toast("Copied to clipboard.");
+		const legacy = () => {
+			const field = document.createElement("textarea");
+			field.value = text;
+			field.setAttribute("readonly", "");
+			field.style.position = "fixed";
+			field.style.opacity = "0";
+			document.body.append(field);
+			field.select();
+			let copied = false;
+			try {
+				copied = document.execCommand("copy");
+			} catch {
+				copied = false;
+			}
+			field.remove();
+			toast(copied ? "Copied to clipboard." : "Couldn't copy. Select the address and copy it yourself.");
+		};
+		if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, legacy);
+		else legacy();
+	}
+
 	let toastTimer = 0;
 	/** The toast the timer runs for: a reload that keeps it on screen does not start its time again. */
 	let timedToast = null;
@@ -191,6 +215,8 @@
 		closeMenus(menu);
 		if (target.closest(".menu-item") && menu) setTimeout(() => (menu.open = false), 0);
 		if (target.closest("[data-help]")) openHelp();
+		const copy = target.closest("[data-copy]");
+		if (copy) copyText(copy.dataset.copy ?? "");
 		if (target.closest("[data-compose]")) openCompose();
 	});
 	document.addEventListener("change", (event) => {

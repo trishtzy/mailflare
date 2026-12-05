@@ -295,6 +295,13 @@
       "when": 1788850800013,
       "tag": "0040_add_message_body_size",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1788850800014,
+      "tag": "0041_add_alias_label_disabled",
+      "breakpoints": true
     }
   ]
 }
