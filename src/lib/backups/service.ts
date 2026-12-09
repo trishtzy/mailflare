@@ -15,6 +15,16 @@ export async function getBackupSettings(env: CloudflareEnv) {
 	return settings;
 }
 
+/** A run the platform stopped never reaches its own catch, so its row would say "running" for ever. */
+const STUCK_BACKUP_MS = 30 * 60_000;
+
+export async function failStuckBackups(env: CloudflareEnv, now = new Date()): Promise<void> {
+	await getDb(env)
+		.update(backups)
+		.set({ status: "failed", error: "The backup did not finish (the run was stopped before it could report).", completedAt: now })
+		.where(and(inArray(backups.status, ["queued", "running"]), lt(backups.createdAt, new Date(now.getTime() - STUCK_BACKUP_MS))));
+}
+
 export async function listBackups(env: CloudflareEnv) {
 	return getDb(env).select().from(backups).orderBy(desc(backups.createdAt)).limit(100);
 }
