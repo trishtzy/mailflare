@@ -10,7 +10,7 @@ Set up Mailflare in three steps:
 2. **Complete setup:** open the deployed app and follow `/setup` to check the installation and create the first admin account.
 3. **Connect your domain:** add a domain managed by the same Cloudflare account. Mailflare configures email routing and, when available and selected, email sending before helping you create the first mailbox.
 
-The Worker name must remain `mailflare`, unless `CF_EMAIL_WORKER_NAME` is set to the Worker's name. Before starting, create the required `CF_TOKEN` with **Zone Read**, **DNS Edit**, **Zone Settings Edit** (Cloudflare's permission for reading and enabling Email Routing), and **Email Routing Rules Write** permissions for every domain you plan to connect. DNS Edit lets the confirmed setup flow replace conflicting MX records. Add **Email Sending Edit** when Mailflare should send email; it is optional for receive-only domains.
+The Worker name must remain `mailflare`. Before starting, create the required `CF_TOKEN` with **Zone Read**, **DNS Edit**, **Zone Settings Edit** (Cloudflare's permission for reading and enabling Email Routing), and **Email Routing Rules Write** permissions for every domain you plan to connect. DNS Edit lets the confirmed setup flow replace conflicting MX records. Add **Email Sending Edit** when Mailflare should send email; it is optional for receive-only domains.
 
 ## Step 1: Deploy mailflare
 
