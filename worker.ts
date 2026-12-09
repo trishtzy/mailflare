@@ -115,6 +115,10 @@ export default {
 	},
 
 	async scheduled(controller: ScheduledController, env: CloudflareEnv, ctx: ExecutionContext) {
-		ctx.waitUntil(runScheduledDatabaseBackup(env, new Date(controller.scheduledTime)));
+		// Awaited as well as handed to waitUntil: the backup reads the database page by page, and a handler that is
+		// still running is never given less time than one that has returned.
+		const backup = runScheduledDatabaseBackup(env, new Date(controller.scheduledTime));
+		ctx.waitUntil(backup);
+		await backup;
 	},
 } satisfies ExportedHandler<CloudflareEnv>;
