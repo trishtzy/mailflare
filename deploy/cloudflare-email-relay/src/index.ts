@@ -43,9 +43,9 @@ export default {
 			decision = (await response.json()) as Decision;
 		} catch (error) {
 			console.error("Relay to Mailflare failed", error);
-			// A rejection with a temporary-sounding reason makes most senders retry later.
-			message.setReject("Mailflare is temporarily unavailable, please retry");
-			return;
+			// Not setReject, which bounces for good whatever the reason says: a thrown error is answered
+			// with a temporary failure, so the sending server tries again later.
+			throw error;
 		}
 
 		if (decision.action === "reject") {
