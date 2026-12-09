@@ -20,6 +20,7 @@ import { runScheduledDatabaseBackup } from "./src/lib/backups/runner";
 import { handleJmapRequest } from "./src/lib/jmap/handler";
 import { corsHeaders } from "./src/lib/jmap/errors";
 import { getSecurityHeaders } from "./src/lib/security/headers";
+import { settleInboundFailure } from "./worker-utils";
 export { RealtimeHub } from "./src/lib/realtime/hub";
 
 export default {
@@ -109,7 +110,9 @@ export default {
 				msg.ack();
 			} catch (err) {
 				console.error("Queue processing failed", err);
-				msg.retry({ delaySeconds: 10 });
+				// Inbound mail backs off over hours and leaves a marked copy when it runs out of retries.
+				if (isInboundQueueMessage(msg.body)) await settleInboundFailure({ attempts: msg.attempts, body: msg.body, ack: () => msg.ack(), retry: (options) => msg.retry(options) }, env, err);
+				else msg.retry({ delaySeconds: 10 });
 			}
 		}
 	},

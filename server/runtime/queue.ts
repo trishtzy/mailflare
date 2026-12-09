@@ -1,7 +1,7 @@
 /**
- * The Queue producer API with an in-process consumer. Delivery order and the
- * retry policy match wrangler.jsonc (three retries, ten seconds apart on
- * failure). Jobs live in memory: inbound mail is already on disk before it is
+ * The Queue producer API with an in-process consumer: three retries, ten
+ * seconds apart on failure (the Worker's inbound queue retries longer and
+ * dead-letters, see `settleInboundFailure`; nothing here does). Jobs live in memory: inbound mail is already on disk before it is
  * enqueued, so a restart at worst leaves a message unprocessed in the blob
  * store, never lost.
  */

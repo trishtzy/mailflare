@@ -97,7 +97,11 @@
 			{
 				"queue": "mailflare-inbound",
 				"max_batch_size": 5,
-				"max_retries": 3,
+				// Keep in step with INBOUND_MAX_RETRIES in worker-utils.ts: retries back off over about four hours,
+				// and the last failed attempt copies the raw mail to dead/ in the bucket.
+				"max_retries": 12,
+				// Holds a job whose dead/ copy failed too. Cloudflare creates the queue if it does not exist.
+				"dead_letter_queue": "mailflare-inbound-dlq",
 			},
 			{
 				"queue": "mailflare-outbound",
